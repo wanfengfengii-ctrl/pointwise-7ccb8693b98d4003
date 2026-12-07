@@ -1,3 +1,4 @@
+from practice.exchange_stop import get_exchange_stop
 from practice.intake import get_loaded_offer
 from practice.receipts import LocalReceipt, get_local_result, store_local_result
 
@@ -13,6 +14,10 @@ def reveal(db, attempt_id, offer_id, request_id, hint_id):
             if original.request_id != request_id or original.hint['id'] != hint_id:
                 raise FileExistsError('reveal_already_fixed')
             return original
+        if get_exchange_stop(db, attempt_id, offer_id, hint_id) is not None:
+            # A teacher-adjudicated exchange has temporarily/permanently
+            # stopped this option's first reveal on this original ticket.
+            raise FileExistsError('exchange_stop_active')
         for option in offer.options:
             if option['id'] == hint_id:
                 receipt = LocalReceipt(attempt_id, offer_id, offer.learner_id, offer.edition_id,

@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from learners.progress import read_progress
 from lessons.candidates import intersect_candidates
 from lessons.catalog import get_edition
+from teacher.exchange_store import active_exchange, get_attempt_exchange
 from teacher.status import read_attempt_offers, reserve_number, verified_offer_receipts
 
 
@@ -69,10 +70,19 @@ def _assess(db, edition, attempt_id, proposed):
     if not unresolved:
         return [{'option': None, **asdict(intersect_candidates(edition.answers, groups))}]
     (offer,) = unresolved
+    # After a confirmed exchange the stopped option is permanently disabled on
+    # the original ticket: ordinary online eligibility only checks options
+    # that can still be first-revealed, plus verified formal hints.
+    blocked_hint_ids = set()
+    exchange = get_attempt_exchange(db, attempt_id)
+    if (exchange is not None and exchange.stage == 'confirmed'
+            and exchange.offer_id == offer.offer_id):
+        blocked_hint_ids.add(exchange.stop_hint_id)
     return [
         {'option': option['id'], **asdict(intersect_candidates(
             edition.answers, groups + [option['candidates']]))}
         for option in offer.options
+        if option['id'] not in blocked_hint_ids
     ]
 
 
@@ -88,6 +98,10 @@ def hint(db, attempt_id, request_id, hint_id):
                 return original
             if progress.answered:
                 return _answered_response()
+        elif active_exchange(db, attempt_id) is not None:
+            # While an exchange is pending/prepared, no new online hint may be
+            # signed for this attempt; already stored requests replay above.
+            raise FileExistsError('exchange_in_progress')
         if progress.answered:
             raise FileExistsError('attempt_answered')
         edition = get_edition(db, progress.attempt.edition_id)

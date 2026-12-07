@@ -1,10 +1,24 @@
-"""Run this project's full unittest suite from the repository root."""
+"""Run this project's full unittest suite from the repository root.
+
+Covers the original classroom regressions under ``tests/`` as well as the
+single-option exchange scenarios in ``exchange_cases.py`` (V1 comparison and
+the new ExchangeCases).  Any failure or error makes the process exit non-zero.
+"""
 import sys
 import unittest
 
 
+def build_suite():
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite()
+    suite.addTests(loader.discover('tests', top_level_dir='.'))
+    for module_name in ('exchange_cases.V1Cases', 'exchange_cases.ExchangeCases'):
+        suite.addTests(loader.loadTestsFromName(module_name))
+    return suite
+
+
 def main():
-    suite = unittest.defaultTestLoader.discover('tests', top_level_dir='.')
+    suite = build_suite()
     if suite.countTestCases():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
     else:

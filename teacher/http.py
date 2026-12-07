@@ -4,6 +4,7 @@ from dataclasses import asdict
 from functools import partial
 from http.client import HTTPException
 from http.server import ThreadingHTTPServer
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from closeout.retrieve import lookup
@@ -17,6 +18,8 @@ from lessons.publication import publish
 from lessons.seed import seed_lessons
 from lessons.validation import check_publication
 from practice.http import JsonRequestHandler, open_database
+from teacher.exchange import exchange
+from teacher.exchange_store import init_exchanges
 from teacher.issue import issue
 from teacher.online import hint, init_online_requests
 from teacher.returns import init_returns, reconcile_offer, return_offer
@@ -29,18 +32,28 @@ class PracticeClient:
         self.base = f'http://127.0.0.1:{port}'
         self.timeout = timeout
 
+    def _post(self, path, body):
+        data = json.dumps(body, ensure_ascii=False).encode('utf-8')
+        request = Request(self.base + path, data=data,
+                          headers={'Content-Type': 'application/json'})
+        opener = build_opener(ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=self.timeout) as response:
+                return response.status, json.load(response)
+        except HTTPError as exc:
+            try:
+                return exc.code, json.load(exc)
+            except (ValueError, RecursionError):
+                return exc.code, None
+        except (OSError, HTTPException, ValueError, RecursionError):
+            return None, None
+
     def _consult(self, path, offer):
         if offer.desk_id != self.desk_id:
             return None
-        body = json.dumps({'attempt_id': offer.attempt_id, 'offer_id': offer.offer_id}).encode('utf-8')
-        request = Request(self.base + path, data=body, headers={'Content-Type': 'application/json'})
-        try:
-            opener = build_opener(ProxyHandler({}))
-            with opener.open(request, timeout=self.timeout) as response:
-                result = json.load(response)
-        except (OSError, HTTPException, ValueError, RecursionError):
-            return None
-        if isinstance(result, dict) and result.get('status') == 'resolved':
+        status, result = self._post(path, {'attempt_id': offer.attempt_id,
+                                           'offer_id': offer.offer_id})
+        if status == 200 and isinstance(result, dict) and result.get('status') == 'resolved':
             return result.get('outcome')
         return None
 
@@ -49,6 +62,30 @@ class PracticeClient:
 
     def surrender(self, offer):
         return self._consult('/surrender', offer)
+
+    def exchange_probe(self, attempt_id, offer_id):
+        """Return ('open', None), ('result', outcome), ('missing', None)
+        or ('unknown', None) when the practice desk cannot be reached."""
+        status, document = self._post('/result',
+                                      {'attempt_id': attempt_id, 'offer_id': offer_id})
+        if status == 200 and isinstance(document, dict):
+            if document.get('status') == 'resolved':
+                return 'result', document.get('outcome')
+            return 'open', None
+        if status == 404:
+            return 'missing', None
+        return 'unknown', None
+
+    def exchange_stop(self, attempt_id, offer_id, hint_id, mode='temporary'):
+        status, _ = self._post('/exchange/stop', {
+            'attempt_id': attempt_id, 'offer_id': offer_id,
+            'hint_id': hint_id, 'mode': mode})
+        return status == 200
+
+    def exchange_release(self, attempt_id, offer_id, hint_id):
+        status, _ = self._post('/exchange/release', {
+            'attempt_id': attempt_id, 'offer_id': offer_id, 'hint_id': hint_id})
+        return status == 200
 
 
 def _document(operation, *args, **kwargs):
@@ -85,6 +122,12 @@ class TeacherRequestHandler(JsonRequestHandler):
         def surrender(attempt_id, offer_id, request_id):
             return return_offer(db, attempt_id, offer_id, request_id, practice.surrender)
 
+        def exchange_route(action, attempt_id, request_id, offer_id=None,
+                           stop_hint_id=None, online_hint_id=None):
+            return exchange(db, action, attempt_id, request_id,
+                           offer_id=offer_id, stop_hint_id=stop_hint_id,
+                           online_hint_id=online_hint_id, practice=practice)
+
         return {
             '/seed': partial(seed_lessons, db),
             '/draft/save': _as_document(partial(save_draft, db)),
@@ -102,6 +145,7 @@ class TeacherRequestHandler(JsonRequestHandler):
             '/answer': _as_document(partial(answer, db)),
             '/seal': partial(seal, db),
             '/lookup': partial(lookup, db),
+            '/exchange': exchange_route,
         }
 
 
@@ -115,6 +159,7 @@ def serve_teacher(db_path, practice, port=8080):
         init_online_requests(db)
         init_returns(db)
         init_summaries(db)
+        init_exchanges(db)
     server = ThreadingHTTPServer(('127.0.0.1', port), TeacherRequestHandler)
     server.db_path = db_path
     server.practice = practice

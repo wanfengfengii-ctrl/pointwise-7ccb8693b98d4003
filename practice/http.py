@@ -6,6 +6,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from inspect import signature
 
+from practice.exchange_stop import init_exchange_stops, install_stop, release_stop
 from practice.intake import get_loaded_offer, init_loaded_offers, load_offer
 from practice.receipts import get_local_result, init_local_results, outcome_response
 from practice.reveal import reveal
@@ -89,6 +90,8 @@ class PracticeRequestHandler(JsonRequestHandler):
             '/reveal': send_reveal,
             '/result': partial(_read_result, db),
             '/surrender': send_surrender,
+            '/exchange/stop': partial(install_stop, db),
+            '/exchange/release': partial(release_stop, db),
         }
 
 
@@ -96,6 +99,7 @@ def serve_practice(db_path, desk_id, port=8081):
     with open_database(db_path) as db:
         init_loaded_offers(db)
         init_local_results(db)
+        init_exchange_stops(db)
     server = ThreadingHTTPServer(('127.0.0.1', port), PracticeRequestHandler)
     server.db_path = db_path
     server.desk_id = desk_id

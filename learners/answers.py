@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from learners.attempts import get_attempt
 from lessons.catalog import get_edition
+from teacher.exchange_store import active_exchange
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,10 @@ def answer(db, attempt_id, answer_id):
             if answer_id != original.answer_id:
                 raise FileExistsError('answer_already_fixed')
             return original
+        if active_exchange(db, attempt_id) is not None:
+            # During a pending/prepared exchange the first formal answer is
+            # suspended; replaying an already fixed answer returns above.
+            raise FileExistsError('exchange_in_progress')
         edition = get_edition(db, attempt.edition_id)
         if answer_id not in edition.answers:
             raise ValueError('answer_outside_edition')

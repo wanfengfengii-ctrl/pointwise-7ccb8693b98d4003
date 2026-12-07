@@ -31,7 +31,11 @@ def reconcile_offer(db, attempt_id, offer_id, consult):
     evidence = consult(offer)
     with db:
         db.execute('BEGIN IMMEDIATE')
-        return offer_status(accept_offer_outcome(db, offer, evidence))
+        accepted = accept_offer_outcome(db, offer, evidence)
+    if accepted is not None:
+        from teacher.exchange import refresh_exchange_after_outcome
+        refresh_exchange_after_outcome(db, attempt_id, offer_id, accepted)
+    return offer_status(accepted)
 
 
 def return_offer(db, attempt_id, offer_id, request_id, consult):

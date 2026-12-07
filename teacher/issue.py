@@ -3,6 +3,7 @@ from dataclasses import asdict
 from learners.progress import read_progress
 from lessons.candidates import intersect_candidates
 from lessons.catalog import get_edition
+from teacher.exchange_store import active_exchange
 from teacher.online import formal_candidate_groups
 from teacher.status import OfflineOffer, fetch_offer, read_attempt_offers, store_offer
 
@@ -23,6 +24,10 @@ def issue(db, attempt_id, offer_id, desk_id, options):
             if desk_id != existing.desk_id or options != [option['id'] for option in existing.options]:
                 raise FileExistsError('offer_arguments_changed')
             return {'status': 'issued', 'ticket': asdict(existing)}
+        if active_exchange(db, attempt_id) is not None:
+            # An exchange in progress owns this attempt: no new offer may be
+            # signed; re-issuing an already issued ticket is replayed above.
+            raise FileExistsError('exchange_in_progress')
         if progress.answered:
             raise FileExistsError('attempt_answered')
         if any(outcome is None for _, outcome in read_attempt_offers(db, attempt_id)):
